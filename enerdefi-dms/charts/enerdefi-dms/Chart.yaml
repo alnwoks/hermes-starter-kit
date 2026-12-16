@@ -1,0 +1,16 @@
+apiVersion: v2
+name: enerdefi-dms
+description: EnerDeFi AI Document Management & Intelligence System (DMS)
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+keywords:
+  - enerdefi
+  - dms
+  - document-management
+  - ai
+maintainers:
+  - name: EnerDeFi Team
+    email: engineering@enerdefi.com
+sources:
+  - https://github.com/alnwoks/hermes-starter-kit

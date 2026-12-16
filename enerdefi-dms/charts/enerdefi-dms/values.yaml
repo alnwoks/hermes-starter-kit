@@ -1,0 +1,181 @@
+# EnerDeFi DMS Helm Chart Values
+# Default values for k3s/k8s deployment
+
+# Global settings
+global:
+  imageRegistry: ""
+  imagePullPolicy: IfNotPresent
+  storageClass: standard
+
+# Common labels
+commonLabels:
+  app.kubernetes.io/name: enerdefi-dms
+  app.kubernetes.io/instance: enerdefi-dms
+  app.kubernetes.io/part-of: enerdefi
+
+# ===========================================================================
+# API Deployment
+# ===========================================================================
+api:
+  enabled: true
+  replicaCount: 2
+  image:
+    repository: enerdefi/dms-api
+    tag: "0.1.0"
+    pullPolicy: IfNotPresent
+  service:
+    type: ClusterIP
+    port: 80
+    targetPort: 3000
+  env:
+    NODE_ENV: production
+    SUPABASE_URL: "postgres://dms:dms_password@postgres:5432/dms"
+    SUPABASE_SERVICE_ROLE_KEY: dms_service_role_key
+    REDIS_URL: "redis://redis:6379"
+    OLLAMA_HOST: "http://ollama:11434"
+    PORT: 3000
+    MODEL_VERSION: bge-m3
+  resources:
+    limits:
+      cpu: 500m
+      memory: 512Mi
+    requests:
+      cpu: 100m
+      memory: 256Mi
+  livenessProbe:
+    httpGet:
+      path: /healthz
+      port: 3000
+    initialDelaySeconds: 30
+    periodSeconds: 10
+  readinessProbe:
+    httpGet:
+      path: /healthz
+      port: 3000
+    initialDelaySeconds: 10
+    periodSeconds: 5
+  hpa:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 10
+    targetCPUUtilization: 70
+
+# ===========================================================================
+# Worker Deployment
+# ===========================================================================
+worker:
+  enabled: true
+  replicaCount: 2
+  image:
+    repository: enerdefi/dms-worker
+    tag: "0.1.0"
+    pullPolicy: IfNotPresent
+  env:
+    NODE_ENV: production
+    SUPABASE_URL: "postgres://dms:dms_password@postgres:5432/dms"
+    SUPABASE_SERVICE_ROLE_KEY: dms_service_role_key
+    REDIS_URL: "redis://redis:6379"
+    OLLAMA_HOST: "http://ollama:11434"
+  resources:
+    limits:
+      cpu: 1000m
+      memory: 1Gi
+    requests:
+      cpu: 200m
+      memory: 512Mi
+
+# ===========================================================================
+# Web Frontend Deployment
+# ===========================================================================
+web:
+  enabled: true
+  replicaCount: 2
+  image:
+    repository: enerdefi/dms-web
+    tag: "0.1.0"
+    pullPolicy: IfNotPresent
+  service:
+    type: ClusterIP
+    port: 80
+    targetPort: 3002
+  env:
+    NODE_ENV: production
+    NEXT_PUBLIC_API_URL: "http://enerdefi-dms-api:80/api"
+    PORT: 3002
+  resources:
+    limits:
+      cpu: 500m
+      memory: 512Mi
+    requests:
+      cpu: 100m
+      memory: 256Mi
+  ingress:
+    enabled: true
+    className: nginx
+    hosts:
+      - host: dms.local
+        paths:
+          - path: /
+            pathType: Prefix
+
+# ===========================================================================
+# Database (PostgreSQL + pgvector)
+# ===========================================================================
+postgres:
+  enabled: true
+  image: pgvector/pgvector:pg16
+  postgresqlUsername: dms
+  postgresqlPassword: dms_password
+  postgresqlDatabase: dms
+  persistence:
+    enabled: true
+    size: 20Gi
+    storageClass: standard
+  service:
+    port: 5432
+
+# ===========================================================================
+# Redis
+# ===========================================================================
+redis:
+  enabled: true
+  image: redis:7-alpine
+  architecture: standalone
+  master:
+    persistence:
+      enabled: true
+      size: 8Gi
+      storageClass: standard
+    service:
+      port: 6379
+
+# ===========================================================================
+# Ollama (LLM/Embedding)
+# ===========================================================================
+ollama:
+  enabled: true
+  replicaCount: 1
+  image: ollama/ollama:latest
+  service:
+    port: 11434
+  resources:
+    limits:
+      cpu: 2000m
+      memory: 4Gi
+      nvidia.com/gpu: 0
+    requests:
+      cpu: 500m
+      memory: 2Gi
+  persistence:
+    enabled: true
+    size: 20Gi
+    storageClass: standard
+
+# ===========================================================================
+# Nginx Ingress Controller
+# ===========================================================================
+nginx:
+  enabled: false
+  controller:
+    service:
+      type: LoadBalancer
