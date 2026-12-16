@@ -1,0 +1,224 @@
+name: CI - Continuous Integration
+
+on:
+  push:
+    branches: [main, develop, 'enerdefi_dms']
+  pull_request:
+    branches: [main, develop]
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  # =========================================================================
+  # LINT & TYPE CHECK
+  # =========================================================================
+  lint-and-typecheck:
+    name: Lint & Type Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v2
+        with:
+          version: 8
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        working-directory: ./enerdefi-dms
+
+      - name: Run TypeScript check
+        run: pnpm run tsc --noEmit
+        working-directory: ./enerdefi-dms
+
+      - name: Run linter
+        run: pnpm run lint
+        working-directory: ./enerdefi-dms
+
+      - name: Run biome check
+        run: pnpm exec biome check .
+        working-directory: ./enerdefi-dms
+
+  # =========================================================================
+  # UNIT TESTS
+  # =========================================================================
+  unit-tests:
+    name: Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v2
+        with:
+          version: 8
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        working-directory: ./enerdefi-dms
+
+      - name: Run unit tests
+        run: pnpm run test
+        working-directory: ./enerdefi-dms
+
+      - name: Upload coverage
+        uses: codecov/codecov-action@v3
+        with:
+          files: ./enerdefi-dms/coverage/lcov.info
+          flags: unittests
+
+  # =========================================================================
+  # INTEGRATION TESTS (with docker-compose)
+  # =========================================================================
+  integration-tests:
+    name: Integration Tests
+    runs-on: ubuntu-latest
+    needs: [lint-and-typecheck, unit-tests]
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: dms
+          POSTGRES_PASSWORD: dms_password
+          POSTGRES_DB: dms
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd redis-cli ping
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v2
+        with:
+          version: 8
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        working-directory: ./enerdefi-dms
+
+      - name: Run database migrations
+        run: |
+          # Wait for postgres
+          sleep 10
+          # Run migrations (placeholder)
+          echo "Running migrations..."
+        working-directory: ./enerdefi-dms
+
+      - name: Run integration tests
+        run: pnpm run test:integration
+        working-directory: ./enerdefi-dms
+        env:
+          SUPABASE_URL: postgres://dms:dms_password@localhost:5432/dms
+          SUPABASE_SERVICE_ROLE_KEY: dms_service_role_key
+          REDIS_URL: redis://localhost:6379
+          OLLAMA_HOST: http://localhost:11434
+
+  # =========================================================================
+  # BUILD DOCKER IMAGES
+  # =========================================================================
+  build-images:
+    name: Build Docker Images
+    runs-on: ubuntu-latest
+    needs: [lint-and-typecheck, unit-tests, integration-tests]
+    if: github.event_name == 'push'
+    strategy:
+      matrix:
+        service: [api, worker, web]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ github.repository }}/enerdefi-dms-${{ matrix.service }}
+          tags: |
+            type=ref,event=branch
+            type=sha,prefix={{branch}}-
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build and push
+        uses: docker/build-push-action@v5
+        with:
+          context: ./enerdefi-dms/apps/${{ matrix.service }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  # =========================================================================
+  # SECURITY SCAN
+  # =========================================================================
+  security-scan:
+    name: Security Scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Run Trivy vulnerability scanner
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: 'fs'
+          scan-ref: './enerdefi-dms'
+          format: 'sarif'
+          output: 'trivy-results.sarif'
+          severity: 'CRITICAL,HIGH'
+
+      - name: Upload Trivy results to GitHub Security
+        uses: github/codeql-action/upload-sarif@v2
+        with:
+          sarif_file: 'trivy-results.sarif'
+
+      - name: Run npm audit
+        run: |
+          cd ./enerdefi-dms
+          npm audit --audit-level=high
