@@ -1,0 +1,65 @@
+name: Ion fixture proposal
+
+on:
+  push:
+    branches: ['sandbox-approval/**']
+
+permissions:
+  contents: read
+
+jobs:
+  proposal:
+    name: Fixture proposal contract
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BASE_BRANCH: ${{ github.event.repository.default_branch }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify proposal scope and open the approval PR
+        shell: bash
+        run: |
+          set -euo pipefail
+          branch="${GITHUB_REF#refs/heads/}"
+          request="${branch#sandbox-approval/}"
+          [[ "$branch" == "sandbox-approval/$request" && "$request" =~ ^t_[0-9a-f]{8,32}$ ]]
+          head="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$branch" --jq '.object.sha')"
+          [[ "$head" = "$GITHUB_SHA" ]]
+          export FIXTURE_REQUEST="$request"
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+
+          request = os.environ["FIXTURE_REQUEST"]
+          folder = Path("approvals/ion") / request
+          manifest_path = folder / "run.json"
+          manifest = json.loads(manifest_path.read_text())
+          changed = subprocess.check_output(
+              ["git", "diff-tree", "--no-commit-id", "--name-status", "-r", "HEAD"],
+              text=True,
+          ).splitlines()
+          assert set(changed) == {f"A\t{manifest_path}", f"A\t{folder / 'runbook.md'}"}
+          assert set(manifest) == {"version", "tenant", "request", "scenario", "repository", "branch", "sandbox", "source"}
+          assert manifest["version"] == 1 and manifest["tenant"] == "ion" and manifest["request"] == request
+          assert manifest["scenario"] in {"happy", "repair"}
+          assert manifest["repository"].lower() == os.environ["GITHUB_REPOSITORY"].lower()
+          assert manifest["branch"] == os.environ["BASE_BRANCH"]
+          assert manifest["source"] == subprocess.check_output(["git", "rev-parse", "HEAD^"], text=True).strip()
+          PY
+          owner="${GITHUB_REPOSITORY%%/*}"
+          pulls="$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" \
+            -f state=all -f base="$BASE_BRANCH" -f head="$owner:$branch")"
+          if jq -e 'length == 0' <<<"$pulls" >/dev/null; then
+            gh api --method POST "repos/$GITHUB_REPOSITORY/pulls" \
+              -f title="Approve synthetic ion pilot $request" \
+              -f body="Review the runbook and manifest under approvals/ion/$request. An authorized merge starts the Sandbox run." \
+              -f base="$BASE_BRANCH" -f head="$branch" >/dev/null
+          fi
