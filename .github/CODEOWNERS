@@ -1,0 +1,5 @@
+/approvals/ @alnwoks
+/.github/CODEOWNERS @alnwoks
+/.github/workflows/ion-approval.yml @alnwoks
+/.github/workflows/ion-fixture.yml @alnwoks
+/fixtures/ion-onboarding/ @alnwoks
