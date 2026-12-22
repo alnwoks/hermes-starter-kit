@@ -1,0 +1,11 @@
+{
+  "name": "ion-onboarding-fixture",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "lint": "node --check server.mjs && node --check smoke.mjs",
+    "build": "node --check server.mjs",
+    "test": "node --test contract.test.mjs"
+  }
+}

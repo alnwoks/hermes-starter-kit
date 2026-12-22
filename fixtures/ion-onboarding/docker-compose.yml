@@ -1,0 +1,22 @@
+services:
+  fixture:
+    image: ion-onboarding-fixture:local
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 32
+    mem_limit: 128m
+    environment:
+      REQUIRE_FIXTURE_CHANGE: "1"
+    healthcheck:
+      test: ["CMD", "node", "/app/smoke.mjs"]
+      interval: 5s
+      timeout: 4s
+      retries: 10
+    networks: [fixture]
+
+networks:
+  fixture:
+    internal: true

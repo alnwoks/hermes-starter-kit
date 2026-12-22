@@ -1,0 +1,98 @@
+name: Ion fixture
+
+on:
+  push:
+    branches: ['sandbox-fixture/**']
+
+permissions:
+  contents: read
+
+jobs:
+  contract:
+    name: Fixture contract
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Test the onboarding checklist
+        working-directory: fixtures/ion-onboarding
+        env:
+          REQUIRE_FIXTURE_CHANGE: '1'
+        run: |
+          npm ci
+          npm run lint
+          npm run build
+          npm test
+          if git log -1 --format=%B | grep -Fq '[fixture-first-failure]'; then
+            echo 'Deliberate first-attempt failure for the synthetic repair scenario.'
+            exit 1
+          fi
+
+  candidate:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BASE_BRANCH: ${{ github.event.repository.default_branch }}
+    steps:
+      - name: Open or reuse the draft PR for the fixture candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          owner="${GITHUB_REPOSITORY%%/*}"
+          branch="${GITHUB_REF#refs/heads/}"
+          [[ "$branch" =~ ^sandbox-fixture/t_[a-zA-Z0-9_-]+$ ]]
+          head="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$branch" --jq '.object.sha')"
+          [[ "$head" = "$GITHUB_SHA" ]]
+          pulls="$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" \
+            -f state=open -f base="$BASE_BRANCH" -f head="$owner:$branch")"
+          if jq -e 'length == 0' <<<"$pulls" >/dev/null; then
+            gh api --method POST "repos/$GITHUB_REPOSITORY/pulls" \
+              -f title="Synthetic onboarding fixture ${branch#sandbox-fixture/}" \
+              -f base="$BASE_BRANCH" -f head="$branch" -F draft=true >/dev/null
+          fi
+          for attempt in {1..30}; do
+            pulls="$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" \
+              -f state=open -f base="$BASE_BRANCH" -f head="$owner:$branch")"
+            if jq -e --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" \
+              'any(.[]; .head.sha == $sha and .head.repo.full_name == $repo)' <<<"$pulls" >/dev/null; then
+              exit 0
+            fi
+            sleep 10
+          done
+          echo 'An open fixture PR is required before publishing and deploying.'
+          exit 1
+
+  publish:
+    needs: [contract, candidate]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      statuses: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Publish the fixture image for the exact source commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker buildx create --driver docker-container --use
+          image="ghcr.io/${GITHUB_REPOSITORY,,}-ion-fixture"
+          docker buildx build --platform linux/amd64,linux/arm64 --push \
+            --metadata-file "$RUNNER_TEMP/fixture-image.json" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --tag "$image:ion-fixture-$GITHUB_SHA" fixtures/ion-onboarding
+          digest="$(jq -r '."containerimage.digest"' "$RUNNER_TEMP/fixture-image.json")"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" \
+            -f state=success -f context=ion-fixture/image -f description="$digest" -f target_url="$RUN_URL" >/dev/null
