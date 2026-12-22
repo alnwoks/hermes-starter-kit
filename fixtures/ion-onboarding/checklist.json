@@ -2,6 +2,8 @@
   "steps": [
     "Create a workspace",
     "Invite a teammate",
-    "Review workspace settings"
+    "Review workspace settings",
+    "Verify workspace",
+    "Confirm setup is complete"
   ]
 }
