@@ -1,0 +1,144 @@
+name: CI/CD - Continuous Deployment
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  # =========================================================================
+  # Build & Push Images
+  # =========================================================================
+  build-and-push:
+    name: Build and Push Docker Images
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    strategy:
+      matrix:
+        service: [api, worker, web]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v2
+        with:
+          version: 8
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        working-directory: ./enerdefi-dms/apps/${{ matrix.service }}
+
+      - name: Run tests
+        run: pnpm run test
+        working-directory: ./enerdefi-dms/apps/${{ matrix.service }}
+
+      - name: Log in to Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push image
+        uses: docker/build-push-action@v5
+        with:
+          context: ./enerdefi-dms/apps/${{ matrix.service }}
+          push: true
+          tags: ${{ env.REGISTRY }}/${{ github.repository }}/enerdefi-dms-${{ matrix.service }}:latest
+          labels: ${{ steps.meta.outputs.labels }}
+          platforms: linux/amd64
+
+  # =========================================================================
+  # Security Scan (always)
+  # =========================================================================
+  security-scan:
+    name: Security Scan
+    runs-on: ubuntu-latest
+    needs: [build-and-push]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Run Trivy vulnerability scan
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: 'fs'
+          format: 'sarif'
+          output: 'trivy-results.sarif'
+          severity: 'CRITICAL,HIGH'
+
+      - name: Upload SARIF
+        uses: github/codeql-action/upload-sarif@v2
+        with:
+          sarif_file: 'trivy-results.sarif'
+
+  # =========================================================================
+  # Deploy to Kubernetes (k3s/k8s) via Helm
+  # =========================================================================
+  deploy-to-k8s:
+    name: Deploy to K8s
+    runs-on: ubuntu-latest
+    needs: [build-and-push]
+    if: github.ref == 'refs/heads/main'
+    environment:
+      name: k8s-deploy
+      url: https://kubernetes.io/
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up kubectl
+        uses: azure/setup-kubectl@v4
+        with:
+          version: 'v1.28.0'
+
+      - name: Update kubeconfig
+        run: |
+          echo "$GITHUB_TOKEN" | base64 -d > ~/.kube/config
+          git config --global user.email "factory@enerdefi.local"
+          git config --global user.name "EnerDeFi Factory Agent"
+
+      - name: Deploy using Helm
+        env:
+          K8S_NAMESPACE: enerdefi-dms
+          K8S_REPO: alnwoks/hermes-starter-kit
+        run: |
+          helm upgrade --install enerdefi-dms charts/enerdefi-dms \
+            --namespace ${K8S_NAMESPACE} \
+            --create-namespace \
+            --set imageRegistry=${GITHUB_REGISTRY:-ghcr.io} \
+            --set imagePullPolicy=IfNotPresent \
+            --set api.image.tag=${GITHUB_SHA:-latest} \
+            --set api.replicaCount=2 \
+            --set worker.replicaCount=2 \
+            --set web.replicaCount=2 \
+            --set postgres.persistence.enabled=true \
+            --set redis.persistence.enabled=true \
+            --set ollama.persistence.enabled=true \
+            --set nginx.enabled=false \
+            --wait
+
+  # =========================================================================
+  # Rollback on failure
+  # =========================================================================
+  rollback-on-failure:
+    name: Rollback on Failure
+    runs-on: ubuntu-latest
+    needs: [deploy-to-k8s]
+    if: failure()
+    steps:
+      - name: Rollback Helm release
+        run: |
+          helm rollback enerdefi-dms 0 || helm rollout undo enerdefi-dms

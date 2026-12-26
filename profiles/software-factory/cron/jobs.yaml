@@ -1,0 +1,18 @@
+# Software Factory Cron Jobs
+# These run autonomous product-build missions on a schedule
+#
+# To install: hermes cron create --profile software-factory --file cron/jobs.yaml
+
+jobs:
+  nightly_enerdefi_build:
+    schedule: "0 2 * * *"  # 02:00 UTC daily
+    prompt: "Build the EnerDeFi DMS: verify all tests pass, run tsc --noEmit on all packages, check Supabase RLS policies, confirm BullMQ workers parse 3 sample documents end-to-end, and report results."
+    mode: one-shot
+
+  weekly_skill_inventory:
+    schedule: "0 3 * * 0"  # Sundays 03:00 UTC
+    prompt: "Audit all skills in /opt/data/profiles/software-factory/skills/. Report which skills were loaded in the last 7 days, which are unused, and suggest new skills to extract from recent factory work (e.g. supabase-rls-setup, ollama-model-pull)."
+
+  codebase_metrics:
+    schedule: "0 4 * * 1"  # Mondays 04:00 UTC
+    prompt: "Run pygount on /opt/data/enerdefi-dms/ to report LOC, language breakdown, and code-vs-comment ratios. Compare against last week's metrics. Flag any package with >20% growth without matching test growth."
