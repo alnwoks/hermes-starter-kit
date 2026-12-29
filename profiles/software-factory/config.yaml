@@ -1,0 +1,20 @@
+model:
+  api_key: ${SANDBOX_LITELLM_KEY}
+  base_url: ${SANDBOX_LITELLM_URL}
+  default: sandbox-model
+  provider: custom
+voice:
+  voice_chat_mode: chained
+_config_version: 58
+plugins:
+  enabled:
+    - google
+    - hermes-mobile-app-connector
+    - qqbot
+    - weixin
+  disabled: []
+_default_plugins_installed:
+  - google
+  - hermes-mobile-app-connector
+  - qqbot
+  - weixin

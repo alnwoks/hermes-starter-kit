@@ -1,0 +1,93 @@
+# Checks every change to the EnerDeFi DMS and opens a pull request for each factory branch.
+#
+# The app must provide these root scripts in enerdefi-dms/package.json, with a committed package-lock.json:
+#   typecheck, lint, test, build, test:integration
+# test:integration gets a disposable PostgreSQL with pgvector (DATABASE_URL) and Redis (REDIS_URL).
+name: EnerDeFi DMS
+
+on:
+  push:
+    branches: [enerdefi_dms, 'factory/**']
+  pull_request:
+    branches: [enerdefi_dms]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: DMS checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30
+        env:
+          POSTGRES_USER: dms
+          POSTGRES_PASSWORD: disposable
+          POSTGRES_DB: dms
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+        ports: ['6379:6379']
+        options: --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - name: Install, check, test and build
+        working-directory: enerdefi-dms
+        env:
+          DATABASE_URL: postgres://dms:disposable@localhost:5432/dms
+          REDIS_URL: redis://localhost:6379
+        shell: bash
+        run: |
+          set -uo pipefail
+          # The end of a failed command's output becomes an annotation, which the factory reads to repair its change.
+          check() {
+            local title="$1" log message
+            shift
+            log="$(mktemp)"
+            echo "== $title"
+            if "$@" >"$log" 2>&1; then cat "$log"; return; fi
+            cat "$log"
+            message="$(tail -n 60 "$log" | tail -c 6000)"
+            message="${message//'%'/%25}"; message="${message//$'\r'/%0D}"; message="${message//$'\n'/%0A}"
+            echo "::error title=$title::$message"
+            exit 1
+          }
+          check 'Install from package-lock.json' npm ci
+          check 'Type check' npm run typecheck
+          check 'Lint' npm run lint
+          check 'Unit tests' npm test
+          check 'Build' npm run build
+          check 'Integration tests' npm run test:integration
+
+  pull-request:
+    name: Open the pull request
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/factory/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      # This job has write access, so it never checks out or runs the candidate.
+      - name: Open a pull request unless one exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          branch="${GITHUB_REF#refs/heads/}"
+          [[ "$branch" =~ ^factory/t_[a-zA-Z0-9_-]+$ ]]
+          open="$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open -f base=enerdefi_dms \
+            -f head="$GITHUB_REPOSITORY_OWNER:$branch" --jq length)"
+          if [ "$open" = 0 ]; then
+            title="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" --jq '.commit.message | split("\n")[0]')"
+            gh api --method POST "repos/$GITHUB_REPOSITORY/pulls" -f base=enerdefi_dms -f head="$branch" -f title="$title" \
+              -f body="Opened by the Sandbox factory. The product, implementer, reviewer and QA reports are on its Kanban card, ${branch#factory/}. A person must review and merge this." >/dev/null
+          fi

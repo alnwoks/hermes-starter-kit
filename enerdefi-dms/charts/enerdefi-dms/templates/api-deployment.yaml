@@ -1,0 +1,49 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  labels:
+    app: enerdefi-dms-api
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: enerdefi-dms-api
+  template:
+    metadata:
+      labels:
+        app: enerdefi-dms-api
+    spec:
+      containers:
+        - name: api
+          image: enerdefi/dms-api:0.1.0
+          ports:
+            - containerPort: 3000
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: SUPABASE_URL
+              value: postgres://dms:dms_password@postgres:5432/dms
+            - name: REDIS_URL
+              value: redis://redis:6379
+            - name: OLLAMA_HOST
+              value: http://ollama:11434
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 3000
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 3000
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          resources:
+            limits:
+              cpu: 500m
+              memory: 512Mi
+            requests:
+              cpu: 100m
+              memory: 256Mi
