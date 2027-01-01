@@ -1,65 +1,59 @@
-import { Worker, Queue, QueueScheduler } from 'bullmq';
-import { parseDocument } from './index.js';
-import { supabase } from '../db/index.js'; // We'll create this connection file next
+import { supabase } from "@enerdefi/db";
+import { parseDocument } from "@enerdefi/parsing";
+import { Queue, Worker } from "bullmq";
+import { parseRedisUrl } from "./utils";
 
 // ============================================================================
-// Queue Configuration
+// Queue Configuration (REDIS_URL aware)
 // ============================================================================
 
-const connection = {
-  host: 'localhost',
-  port: 6379,
-  // password: 'your_redis_password',
-};
+const redisUrl = process.env.REDIS_URL || "redis://localhost:6379";
+const connection = parseRedisUrl(redisUrl);
 
-const queue = new Queue('parse-document', { connection });
-const queueScheduler = new QueueScheduler('parse-document', { connection });
+// Queue constructor is lazy — connection established on first job.
+const queue = new Queue("parse-document", { connection });
 
-// ============================================================================
-// Worker Definition
-// ============================================================================
+const parseWorker = new Worker("parse-document", async (job) => {
+	const { documentId } = job.data;
 
-const parseWorker = new Worker('parse-document', async job => {
-  const { documentId } = job.data;
-  
-  // Get document metadata from DB
-  const { data: document } = await supabase
-    .from('document_records')
-    .select('*')
-    .eq('id', documentId)
-    .single();
+	// Get document metadata from DB
+	const { data: document } = await supabase
+		.from("document_records")
+		.select("*")
+		.eq("id", documentId)
+		.single();
 
-  // Download from storage
-  const { data: file } = await supabase.storage
-    .from('documents')
-    .download(document.storage_uri);
-  
-  const buffer = Buffer.from(await file.arrayBuffer());
-  
-  // Parse document
-  const parsed = await parseDocument(buffer, document.mime_type);
-  
-  // Store parsed text for RAG
-  await supabase
-    .from('document_records')
-    .update({
-      processing_status: 'Analyzing',
-      extracted_text: parsed.text,
-    })
-    .eq('id', document.id);
+	// Download from storage
+	const { data: file } = await supabase.storage
+		.from("documents")
+		.download(document.storage_uri);
+	if (!file) {
+		throw new Error("File download failed: file is null");
+	}
+	const buffer = Buffer.from(await file.arrayBuffer());
 
-  // Enqueue AI job
-  await queue.add('ai-analyze', { documentId, parsed });
-  
-  return { status: 'parsed', pages: parsed.pages.length };
+	// Parse document
+	const parsed = await parseDocument(buffer, document.mime_type);
+
+	// Store parsed text for RAG
+	await supabase
+		.from("document_records")
+		.update({
+			processing_status: "Analyzing",
+			extracted_text: parsed.text,
+		})
+		.eq("id", document.id);
+
+	// Enqueue AI job
+	await queue.add("ai-analyze", { documentId, parsed });
+
+	return { status: "parsed", pages: parsed.pages.length };
 });
 
+// Start Queue (starts automatically when jobs arrive in BullMQ v6)
+
 // ============================================================================
-// Start Queue
+// Export for integration testing
 // ============================================================================
 
-// Add a scheduler to process jobs every 5 seconds
-await queueScheduler.add({ job: 'process', repeat: { cron: '*/5 * * * *' } });
-
-// Start the worker
-await parseWorker.start();
+export { parseWorker, queue, parseRedisUrl };

@@ -1,0 +1,24 @@
+{
+	"name": "@enerdefi/parsing",
+	"version": "0.1.0",
+	"private": true,
+	"type": "module",
+	"main": "src/index.ts",
+	"types": "src/index.ts",
+	"scripts": {
+		"typecheck": "tsc --noEmit",
+		"test": "vitest run"
+	},
+	"dependencies": {
+		"canvas": "4.0.0-rc5",
+		"exceljs": "^4.4.0",
+		"mammoth": "^1.8.0",
+		"pdfjs-dist": "^4.5.136",
+		"tesseract.js": "^7.0.0",
+		"xlsx": "^0.18.5"
+	},
+	"devDependencies": {
+		"typescript": "^5.4.0",
+		"vitest": "^2.0.0"
+	}
+}

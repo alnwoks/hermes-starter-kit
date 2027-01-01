@@ -1,0 +1,20 @@
+{
+	"compilerOptions": {
+		"target": "ES2022",
+		"module": "ESNext",
+		"moduleResolution": "bundler",
+		"strict": true,
+		"esModuleInterop": true,
+		"skipLibCheck": true,
+		"forceConsistentCasingInFileNames": true,
+		"isolatedModules": true,
+		"noEmitOnError": true,
+		"baseUrl": ".",
+		"paths": {
+			"@enerdefi/*": ["packages/*/src/index.ts"]
+		},
+		"outDir": "dist",
+		"rootDir": "src"
+	},
+	"include": ["src"]
+}

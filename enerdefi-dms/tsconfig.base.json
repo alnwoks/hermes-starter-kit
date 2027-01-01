@@ -1,0 +1,19 @@
+{
+	"compilerOptions": {
+		"target": "ES2022",
+		"module": "ESNext",
+		"moduleResolution": "bundler",
+		"strict": true,
+		"jsx": "react-jsx",
+		"esModuleInterop": true,
+		"skipLibCheck": true,
+		"forceConsistentCasingInFileNames": true,
+		"isolatedModules": true,
+		"noEmitOnError": true,
+		"baseUrl": ".",
+		"paths": {
+			"@enerdefi/*": ["packages/*/src/index.ts"]
+		}
+	},
+	"include": ["packages/*/src", "apps/*/src"]
+}
